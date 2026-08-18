@@ -31,8 +31,38 @@
 - 固定格式输出模板
 - 不同任务风格的系统提示词模板
 
-## 使用说明
+## 安装说明
 
-本节点的“预设模板”通过 ComfyUI 工作流保存和复用。节点当前不提供独立的在线模板市场、模板下载或账号同步功能。
+### 安装位置
 
-部分任务需要用户自行配置其有权使用的兼容服务及访问凭证。不同服务支持的输入类型、参数和返回结果可能存在差异，请以对应服务的实际能力为准。
+将仓库放到 ComfyUI 安装目录下的 `custom_nodes` 文件夹中，最终目录结构应为：
+
+```text
+ComfyUI/
+└── custom_nodes/
+    └── ComfyUI-Prompt-Preset-Template-Node/
+        ├── __init__.py
+        ├── node.py
+        └── requirements.txt
+```
+
+请确认 `__init__.py` 直接位于 `ComfyUI-Prompt-Preset-Template-Node` 目录中，不要在外面额外嵌套一层同名文件夹。
+
+### 使用 Git 安装
+
+在 ComfyUI 的 `custom_nodes` 目录中运行：
+
+```powershell
+git clone https://github.com/mmuuai/ComfyUI-Prompt-Preset-Template-Node.git
+cd ComfyUI-Prompt-Preset-Template-Node
+python -m pip install -r requirements.txt
+```
+
+### 下载压缩包安装
+
+1. 点击 GitHub 页面右上角的 `Code`，选择 `Download ZIP`。
+2. 解压后，将插件目录放入 ComfyUI 的 `custom_nodes` 文件夹。
+3. 在插件目录中执行 `python -m pip install -r requirements.txt`。
+4. 完全重启 ComfyUI。
+
+重启完成后，在 ComfyUI 节点搜索中输入 `mmuuai万能节点` 即可添加。

@@ -7,6 +7,7 @@ from .text_api import read_json, read_sse
 
 
 API_REVISION = "2026-05-20"
+GOOGLE_TEXT_MAX_OUTPUT_TOKENS = 65536
 
 
 def build_google_payload(v, images, videos, mode):
@@ -26,7 +27,10 @@ def build_google_payload(v, images, videos, mode):
     )
     config = {}
     if not is_image_model:
-        config["max_output_tokens"] = v["max_tokens"]
+        max_output_tokens = v["max_tokens"]
+        if not v.get("自定义模型", False):
+            max_output_tokens = min(max_output_tokens, GOOGLE_TEXT_MAX_OUTPUT_TOKENS)
+        config["max_output_tokens"] = max_output_tokens
         if v["模型"] not in GOOGLE_NO_SAMPLING_MODELS:
             config["temperature"] = v["temperature"]
     if v["thinking_level"] != "auto":
@@ -90,9 +94,9 @@ def extract_google_text(payload):
 
 
 def _poll(client, base_url, interaction_id, interval, max_wait):
-    deadline = time.monotonic() + max_wait
+    deadline = None if max_wait is None else time.monotonic() + max_wait
     headers = {"Api-Revision": API_REVISION}
-    while time.monotonic() < deadline:
+    while deadline is None or time.monotonic() < deadline:
         time.sleep(interval)
         try:
             result = read_json(client.request(

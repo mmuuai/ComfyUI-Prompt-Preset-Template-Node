@@ -18,6 +18,7 @@ media = importlib.import_module("mmuuai万能节点.media")
 security = importlib.import_module("mmuuai万能节点.security")
 text_api = importlib.import_module("mmuuai万能节点.text_api")
 ui_schema = importlib.import_module("mmuuai万能节点.ui_schema")
+node_module = importlib.import_module("mmuuai万能节点.node")
 plugin = importlib.import_module("mmuuai万能节点")
 
 
@@ -80,7 +81,7 @@ def values(**overrides):
         "API 类型": "mmuu.uk", "请求协议": "聊天补全", "请求模式": "自动（同步优先）",
         "模型": "gpt-5.6", "提示词": "hello", "系统提示词": "", "temperature": 1.0,
         "thinking_level": "auto", "max_tokens": 4096, "size": "auto", "resolution": "1k",
-        "quality": "auto",
+        "quality": "auto", "verbosity": "auto", "reasoning_mode": "standard", "moderation": "auto",
     }
     result.update(overrides)
     return result
@@ -88,16 +89,22 @@ def values(**overrides):
 
 class ContractTests(unittest.TestCase):
     def test_one_text_field_maps_to_each_protocol_contract(self):
-        data = values(temperature=0.3, thinking_level="high", max_tokens=1234)
+        data = values(
+            temperature=0.3, thinking_level="high", max_tokens=1234,
+            verbosity="high", reasoning_mode="pro",
+        )
         chat = contracts.build_chat_payload(data)
         self.assertEqual(chat["temperature"], 0.3)
         self.assertEqual(chat["max_completion_tokens"], 1234)
         self.assertEqual(chat["reasoning_effort"], "high")
+        self.assertEqual(chat["verbosity"], "high")
+        self.assertNotIn("mode", chat)
         self.assertNotIn("max_tokens", chat)
 
         response = contracts.build_responses_payload(data)
         self.assertEqual(response["max_output_tokens"], 1234)
-        self.assertEqual(response["reasoning"], {"effort": "high"})
+        self.assertEqual(response["reasoning"], {"effort": "high", "mode": "pro"})
+        self.assertEqual(response["text"], {"verbosity": "high"})
         self.assertNotIn("max_completion_tokens", response)
 
     def test_gpt_multimodal_images_use_each_official_contract(self):
@@ -124,9 +131,17 @@ class ContractTests(unittest.TestCase):
             "model": "gpt-image-2", "prompt": "hello", "n": 1, "size": "16:9", "resolution": "2k",
         })
         official = contracts.build_image_payload(values(
-            **{"API 类型": "APIMart", "模型": "gpt-image-2-official", "quality": "high"}
+            **{
+                "API 类型": "APIMart", "模型": "gpt-image-2-official",
+                "quality": "high", "moderation": "low",
+            }
         ))
         self.assertEqual(official["quality"], "high")
+        self.assertEqual(official["moderation"], "low")
+        regular_low = contracts.build_image_payload(values(
+            **{"API 类型": "APIMart", "模型": "gpt-image-2", "moderation": "low"}
+        ))
+        self.assertNotIn("moderation", regular_low)
         new_api = contracts.build_image_payload(values(**{"API 类型": "New API 自定义", "quality": "low"}))
         self.assertNotIn("resolution", new_api)
         self.assertEqual(new_api["n"], 1)
@@ -186,6 +201,16 @@ class ContractTests(unittest.TestCase):
                 payload = google_api.build_google_payload(data, [], [], "同步")
                 self.assertEqual(payload["generation_config"]["thinking_level"], level)
 
+    def test_minimum_reasoning_maps_per_provider(self):
+        data = values(thinking_level="minimal")
+        self.assertEqual(contracts.build_chat_payload(data)["reasoning_effort"], "none")
+        self.assertEqual(contracts.build_responses_payload(data)["reasoning"], {"effort": "none"})
+        google = google_api.build_google_payload(values(**{
+            "API 类型": "谷歌官网", "请求协议": "谷歌交互", "模型": "gemini-3.6-flash",
+            "thinking_level": "minimal",
+        }), [], [], "同步")
+        self.assertEqual(google["generation_config"]["thinking_level"], "minimal")
+
     def test_provider_protocols_are_strictly_isolated(self):
         cases = (
             values(**{"API 类型": "谷歌官网", "请求协议": "聊天补全", "模型": "gemini-3.6-flash"}),
@@ -199,8 +224,28 @@ class ContractTests(unittest.TestCase):
 
 
 class GoogleTests(unittest.TestCase):
+    def test_gemini_37_is_registered_with_official_model_id(self):
+        self.assertEqual(contracts.MODEL_IDS["Gemini 3.7 Flash（最新稳定版）"], "gemini-3.7-flash")
+        self.assertIn("gemini-3.7-flash", contracts.GOOGLE_MODELS)
+
+    def test_builtin_text_model_uses_google_output_limit(self):
+        for model in ("gemini-3.7-flash", "gemini-3.6-flash"):
+            with self.subTest(model=model):
+                payload = google_api.build_google_payload(values(**{
+                    "API 类型": "谷歌官网", "请求协议": "谷歌交互", "模型": model,
+                    "max_tokens": 128000,
+                }), [], [], "同步")
+                self.assertEqual(payload["generation_config"]["max_output_tokens"], 65536)
+
+    def test_custom_text_model_keeps_user_output_limit(self):
+        payload = google_api.build_google_payload(values(**{
+            "API 类型": "谷歌官网", "请求协议": "谷歌交互", "模型": "future-text-model",
+            "自定义模型": True, "max_tokens": 128000,
+        }), [], [], "同步")
+        self.assertEqual(payload["generation_config"]["max_output_tokens"], 128000)
+
     def test_latest_models_omit_deprecated_temperature(self):
-        for model in ("gemini-3.6-flash", "gemini-3.5-flash-lite"):
+        for model in ("gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"):
             with self.subTest(model=model):
                 payload = google_api.build_google_payload(values(**{
                     "API 类型": "谷歌官网", "请求协议": "谷歌交互", "模型": model,
@@ -236,7 +281,7 @@ class GoogleTests(unittest.TestCase):
     def test_background_polling_and_response_parsing(self, _sleep):
         final = {"id": "it-1", "status": "completed", "steps": [{"content": [{"type": "text", "text": "完成"}]}]}
         client = QueueClient([FakeResponse({"id": "it-1", "status": "in_progress"}), FakeResponse(final)])
-        result, submitted = google_api.execute_google(client, "https://generativelanguage.googleapis.com/v1beta", {"background": True}, "异步", 0, 5)
+        result, submitted = google_api.execute_google(client, "https://generativelanguage.googleapis.com/v1beta", {"background": True}, "异步", 0, None)
         self.assertEqual(google_api.extract_google_text(result), "完成")
         self.assertEqual(submitted["id"], "it-1")
 
@@ -246,6 +291,14 @@ class GoogleTests(unittest.TestCase):
         encoded = base64.b64encode(png_bytes()).decode()
         batch = media.response_to_batch({"steps": [{"content": [{"type": "image", "data": encoded}]}]}, QueueClient([]))
         self.assertEqual(tuple(batch.shape), (1, 2, 2, 3))
+
+    def test_six_videos_are_kept_in_request_order(self):
+        videos = [(f"video-{index}".encode(), "video/mp4") for index in range(1, 7)]
+        payload = google_api.build_google_payload(values(**{
+            "API 类型": "谷歌官网", "请求协议": "谷歌交互", "模型": "gemini-3.6-flash",
+        }), [], videos, "同步")
+        encoded = [base64.b64decode(item["data"]) for item in payload["input"] if item["type"] == "video"]
+        self.assertEqual(encoded, [item[0] for item in videos])
 
     def test_large_inline_video_is_not_blocked_locally(self):
         data, mime = media.video_to_inline(FakeVideo(b"x" * (18 * 1024 * 1024 + 1)))
@@ -283,12 +336,13 @@ class SecurityTests(unittest.TestCase):
 
     @patch.object(security, "validate_public_https_url", return_value="https://example.com/v1")
     def test_google_header_and_post_no_retry(self, _validator):
-        client = security.SafeHttpClient("unit-test-value", 5, "google")
+        client = security.SafeHttpClient("unit-test-value", (30, 600), "google")
         with patch.object(client.session, "request", side_effect=requests.Timeout()) as request:
             with self.assertRaisesRegex(RuntimeError, "不会自动重发"):
                 client.request("POST", "https://example.com/v1/interactions", json_body={})
             self.assertEqual(request.call_count, 1)
             self.assertEqual(request.call_args.kwargs["headers"]["x-goog-api-key"], "unit-test-value")
+            self.assertEqual(request.call_args.kwargs["timeout"], (30, 600))
 
     @patch.object(security, "validate_public_https_url", return_value="https://cdn.example/image.png")
     def test_image_download_does_not_send_api_key(self, _validator):
@@ -325,7 +379,7 @@ class AdapterAndUiTests(unittest.TestCase):
             FakeResponse({"id": "resp-1", "status": "completed", "output_text": "完成"}),
         ])
         text, result = text_api.execute_text(
-            client, "https://example.com/v1", "统一响应", {"model": "future-model"}, "异步", 0, 5,
+            client, "https://example.com/v1", "统一响应", {"model": "future-model"}, "异步", 0, None,
         )
         self.assertEqual(text, "完成")
         self.assertEqual([call[0] for call in client.calls], ["POST", "GET"])
@@ -366,34 +420,56 @@ class AdapterAndUiTests(unittest.TestCase):
         ])
         image_api.execute_image(
             client, "https://example.com/v1", "Sub2API 自定义", "图片生成", "异步",
-            {"model": "future-image", "prompt": "x", "n": 1}, None, None, 0, 5,
+            {"model": "future-image", "prompt": "x", "n": 1}, None, None, 0, None,
         )
         self.assertEqual(client.calls[1][1], "https://example.com/v1/images/tasks/request%2Fone")
+
+    def test_async_image_failure_detail_is_preserved_and_sanitized(self):
+        payload = {"data": {"status": "failed", "error": {"message": "审核失败 sk-secret12345"}}}
+        self.assertEqual(image_api._failure_detail(payload), "审核失败 [REDACTED]")
 
     def test_compact_chinese_schema_without_switches(self):
         self.assertEqual(list(plugin.NODE_CLASS_MAPPINGS), ["MmuuAIUniversalNodeV054"])
         schema = plugin.NODE_CLASS_MAPPINGS["MmuuAIUniversalNodeV054"].INPUT_TYPES()
         required, optional = schema["required"], schema["optional"]
-        self.assertEqual(len(required), 16)
+        self.assertEqual(len(required), 21)
+        self.assertEqual(list(required), [
+            "接口类型", "基础地址", "地址处理", "密钥", "请求协议", "请求模式", "模型", "自定义模型",
+            "提示词", "系统提示词", "温度", "思考强度", "最大令牌数", "图片分辨率", "图片尺寸",
+            "图片质量", "超时时间（秒，0不限）", "关键限制", "回答详细度（GPT）",
+            "推理模式（统一响应）", "图片审核强度",
+        ])
         self.assertEqual(required["基础地址"][1]["default"], "https://mmuu.ai")
         self.assertEqual(list(required["地址处理"][0]), ["自动补全版本路径", "保留填写路径"])
         self.assertIn("自定义模型", required)
+        self.assertEqual(required["最大令牌数"][1]["default"], 128000)
+        self.assertEqual(required["最大令牌数"][1]["max"], 128000)
+        self.assertEqual(required["超时时间（秒，0不限）"][1]["default"], 600)
+        self.assertEqual(list(required["关键限制"][0]), [node_module.KEY_LIMITS[0]])
         self.assertEqual(
             list(required["请求协议"][0]),
             ["聊天补全", "统一响应", "图片生成/编辑（自动）", "谷歌交互"],
         )
         self.assertFalse(any(name.startswith("发送") for name in required))
-        for name in ("温度", "思考强度", "最大令牌数", "图片分辨率", "图片尺寸", "图片质量"):
+        for name in (
+            "温度", "思考强度", "最大令牌数", "回答详细度（GPT）", "推理模式（统一响应）",
+            "图片分辨率", "图片尺寸", "图片质量", "图片审核强度",
+        ):
             self.assertIn(name, required)
         self.assertEqual([name for name in optional if name.startswith("图片")], [f"图片{i}" for i in range(1, 17)])
-        self.assertIn("视频1", optional)
-        self.assertIn("视频2", optional)
+        self.assertEqual([name for name in optional if name.startswith("视频")], [f"视频{i}" for i in range(1, 7)])
 
-    def test_dynamic_image_script_is_registered(self):
+    def test_runtime_timeout_mapping(self):
+        self.assertEqual(node_module._runtime_timeouts(600), ((30, 600), 600))
+        self.assertEqual(node_module._runtime_timeouts(0), ((30, None), None))
+
+    def test_dynamic_media_script_is_registered(self):
         self.assertEqual(plugin.WEB_DIRECTORY, "./web")
-        script = Path(plugin.__file__).parent / "web" / "js" / "dynamic_images_v054_1.js"
+        script = Path(plugin.__file__).parent / "web" / "js" / "dynamic_media_v054_2.js"
         source = script.read_text(encoding="utf-8")
         self.assertIn("MAX_IMAGES = 16", source)
+        self.assertIn("MAX_VIDEOS = 6", source)
+        self.assertIn('refreshInputSeries(node, "视频", "VIDEO", MAX_VIDEOS)', source)
         self.assertIn("lastConnected + 1", source)
         self.assertIn("DEFAULT_WIDTH_SCALE = 4 / 3", source)
         self.assertIn("currentWidth * DEFAULT_WIDTH_SCALE", source)
@@ -403,10 +479,15 @@ class AdapterAndUiTests(unittest.TestCase):
         mapped = ui_schema.normalize_ui_values({
             "温度": 0.7, "思考强度": "高", "最大令牌数": 2048,
             "图片尺寸": "16:9", "图片分辨率": "2K", "图片质量": "高清",
+            "回答详细度（GPT）": "详细", "推理模式（统一响应）": "专业",
+            "图片审核强度": "低",
         })
         self.assertEqual(mapped["thinking_level"], "high")
         self.assertEqual(mapped["resolution"], "2k")
         self.assertEqual(mapped["quality"], "hd")
+        self.assertEqual(mapped["verbosity"], "high")
+        self.assertEqual(mapped["reasoning_mode"], "pro")
+        self.assertEqual(mapped["moderation"], "low")
 
     def test_mask_is_rgba_with_transparent_edit_area(self):
         import torch

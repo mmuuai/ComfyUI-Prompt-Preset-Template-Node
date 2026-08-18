@@ -125,9 +125,9 @@ def _response_status(value):
 
 
 def _poll_response(client, base_url, response_id, interval, max_wait):
-    deadline = time.monotonic() + max_wait
+    deadline = None if max_wait is None else time.monotonic() + max_wait
     last_error = None
-    while time.monotonic() < deadline:
+    while deadline is None or time.monotonic() < deadline:
         time.sleep(interval)
         try:
             result = read_json(client.request("GET", join_api_url(base_url, f"responses/{url_path_segment(response_id)}")))

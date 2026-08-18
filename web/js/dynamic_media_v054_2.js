@@ -1,8 +1,8 @@
 import { app } from "/scripts/app.js";
 
 const NODE_TYPE = "MmuuAIUniversalNodeV054";
-const PREFIX = "图片";
 const MAX_IMAGES = 16;
+const MAX_VIDEOS = 6;
 const DEFAULT_WIDTH_SCALE = 4 / 3;
 const WIDTH_MARKER = "mmuuaiDefaultWidthV054";
 
@@ -16,32 +16,38 @@ function ensureDefaultWidth(node) {
   node.properties[WIDTH_MARKER] = true;
 }
 
-function imageNumber(name) {
-  const match = /^图片(\d+)$/.exec(String(name || ""));
-  const value = match ? Number(match[1]) : 0;
-  return value >= 1 && value <= MAX_IMAGES ? value : 0;
+function inputNumber(name, prefix, maximum) {
+  const text = String(name || "");
+  if (!text.startsWith(prefix)) return 0;
+  const value = Number(text.slice(prefix.length));
+  return Number.isInteger(value) && value >= 1 && value <= maximum ? value : 0;
 }
 
 function hasLink(input) {
   return input?.link != null || (Array.isArray(input?.links) && input.links.length > 0);
 }
 
-function refreshImageInputs(node) {
-  if (!Array.isArray(node.inputs)) return;
+function refreshInputSeries(node, prefix, type, maximum) {
   const connected = node.inputs
-    .filter((input) => imageNumber(input?.name) && hasLink(input))
-    .map((input) => imageNumber(input.name));
+    .filter((input) => inputNumber(input?.name, prefix, maximum) && hasLink(input))
+    .map((input) => inputNumber(input.name, prefix, maximum));
   const lastConnected = connected.length ? Math.max(...connected) : 0;
-  const visibleCount = Math.min(MAX_IMAGES, Math.max(1, lastConnected + 1));
+  const visibleCount = Math.min(maximum, Math.max(1, lastConnected + 1));
 
   for (let number = 1; number <= visibleCount; number += 1) {
-    const name = `${PREFIX}${number}`;
-    if (!node.inputs.some((input) => input.name === name)) node.addInput(name, "IMAGE");
+    const name = `${prefix}${number}`;
+    if (!node.inputs.some((input) => input.name === name)) node.addInput(name, type);
   }
   for (let index = node.inputs.length - 1; index >= 0; index -= 1) {
-    const number = imageNumber(node.inputs[index]?.name);
+    const number = inputNumber(node.inputs[index]?.name, prefix, maximum);
     if (number > visibleCount && !hasLink(node.inputs[index])) node.removeInput(index);
   }
+}
+
+function refreshDynamicInputs(node) {
+  if (!Array.isArray(node.inputs)) return;
+  refreshInputSeries(node, "图片", "IMAGE", MAX_IMAGES);
+  refreshInputSeries(node, "视频", "VIDEO", MAX_VIDEOS);
   const computed = node.computeSize();
   const currentWidth = Number(node.size?.[0]) || computed[0];
   node.setSize([Math.max(currentWidth, computed[0]), computed[1]]);
@@ -50,12 +56,12 @@ function refreshImageInputs(node) {
 
 function scheduleRefresh(node) {
   for (const delay of [100, 500, 1000]) {
-    setTimeout(() => refreshImageInputs(node), delay);
+    setTimeout(() => refreshDynamicInputs(node), delay);
   }
 }
 
 app.registerExtension({
-  name: "mmuuai.dynamic-images.v054",
+  name: "mmuuai.dynamic-media.v054.2",
   beforeRegisterNodeDef(nodeType, nodeData) {
     if (nodeData?.name !== NODE_TYPE) return;
     const originalCreated = nodeType.prototype.onNodeCreated;
@@ -68,7 +74,7 @@ app.registerExtension({
     const originalConnectionsChange = nodeType.prototype.onConnectionsChange;
     nodeType.prototype.onConnectionsChange = function (...args) {
       const result = originalConnectionsChange?.apply(this, args);
-      setTimeout(() => refreshImageInputs(this), 0);
+      setTimeout(() => refreshDynamicInputs(this), 0);
       return result;
     };
   },

@@ -3,7 +3,7 @@ import time
 import requests
 
 from .media import as_data_uri, multipart_images
-from .security import join_api_url, url_path_segment
+from .security import join_api_url, sanitize, url_path_segment
 from .text_api import read_json, read_sse
 
 
@@ -50,6 +50,27 @@ def _has_images(value):
     return isinstance(value, list) and any(_has_images(child) for child in value)
 
 
+def _failure_detail(value):
+    if isinstance(value, dict):
+        for key in ("message", "fail_reason", "failure_reason", "error_message"):
+            detail = value.get(key)
+            if isinstance(detail, str) and detail.strip():
+                return sanitize(detail.strip())
+        error = value.get("error")
+        if isinstance(error, str) and error.strip():
+            return sanitize(error.strip())
+        for child in value.values():
+            detail = _failure_detail(child)
+            if detail:
+                return detail
+    elif isinstance(value, list):
+        for child in value:
+            detail = _failure_detail(child)
+            if detail:
+                return detail
+    return ""
+
+
 def _post_image(client, url, payload, protocol, images, mask, stream):
     if protocol == "图片编辑" and images is not None:
         files = multipart_images(images, mask)
@@ -61,9 +82,9 @@ def _post_image(client, url, payload, protocol, images, mask, stream):
 
 
 def _poll(client, url, interval, max_wait):
-    deadline = time.monotonic() + max_wait
+    deadline = None if max_wait is None else time.monotonic() + max_wait
     last_error = None
-    while time.monotonic() < deadline:
+    while deadline is None or time.monotonic() < deadline:
         time.sleep(interval)
         try:
             result = read_json(client.request("GET", url))
@@ -74,7 +95,8 @@ def _poll(client, url, interval, max_wait):
         if status in ("completed", "complete", "succeeded", "success", "done", "finished") or _has_images(result):
             return result
         if status in ("failed", "error", "cancelled", "canceled"):
-            raise RuntimeError("异步图片任务失败")
+            detail = _failure_detail(result)
+            raise RuntimeError(f"异步图片任务失败：{detail}" if detail else "异步图片任务失败")
     detail = f"；最后一次轮询错误：{last_error}" if last_error else ""
     raise RuntimeError(f"异步图片任务等待超时{detail}")
 

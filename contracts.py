@@ -12,7 +12,8 @@ MODEL_IDS = {
     "GPT-5.6": "gpt-5.6", "GPT-5.6 Sol": "gpt-5.6-sol", "GPT-5.6 Terra": "gpt-5.6-terra",
     "GPT-5.6 Luna": "gpt-5.6-luna", "GPT Image 2（普通渠道）": "gpt-image-2",
     "GPT Image 2（APIMart 官方渠道）": "gpt-image-2-official",
-    "Gemini 3.6 Flash（最新稳定版）": "gemini-3.6-flash",
+    "Gemini 3.7 Flash（最新稳定版）": "gemini-3.7-flash",
+    "Gemini 3.6 Flash（稳定版）": "gemini-3.6-flash",
     "Gemini 3.5 Flash（稳定版）": "gemini-3.5-flash",
     "Gemini 3.5 Flash-Lite（轻量版）": "gemini-3.5-flash-lite",
     "Gemini 3.1 Pro（预览版）": "gemini-3.1-pro-preview",
@@ -25,7 +26,7 @@ OPENAI_MODELS = frozenset(value for value in MODEL_IDS.values() if value.startsw
 OPENAI_IMAGE_MODELS = frozenset(("gpt-image-2", "gpt-image-2-official"))
 GOOGLE_MODELS = frozenset(value for value in MODEL_IDS.values() if value.startswith("gemini-"))
 GOOGLE_IMAGE_MODELS = frozenset(("gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image"))
-GOOGLE_NO_SAMPLING_MODELS = frozenset(("gemini-3.6-flash", "gemini-3.5-flash-lite"))
+GOOGLE_NO_SAMPLING_MODELS = frozenset(("gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"))
 PRESET_BASE_URLS = {
     "mmuu.uk": "https://api.mmuu.uk/v1", "APIMart": "https://api.apimart.ai/v1",
     "谷歌官网": "https://generativelanguage.googleapis.com/v1beta",
@@ -99,6 +100,10 @@ def _image_data_uri(data):
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
+def _openai_reasoning_effort(value):
+    return "none" if value == "minimal" else value
+
+
 def build_chat_payload(v, images=None):
     messages = []
     if v["系统提示词"].strip():
@@ -113,7 +118,9 @@ def build_chat_payload(v, images=None):
         "max_completion_tokens": v["max_tokens"],
     }
     if v["thinking_level"] != "auto":
-        payload["reasoning_effort"] = v["thinking_level"]
+        payload["reasoning_effort"] = _openai_reasoning_effort(v["thinking_level"])
+    if v["verbosity"] != "auto":
+        payload["verbosity"] = v["verbosity"]
     return payload
 
 
@@ -129,8 +136,15 @@ def build_responses_payload(v, images=None):
     }
     if v["系统提示词"].strip():
         payload["instructions"] = v["系统提示词"]
+    reasoning = {}
     if v["thinking_level"] != "auto":
-        payload["reasoning"] = {"effort": v["thinking_level"]}
+        reasoning["effort"] = _openai_reasoning_effort(v["thinking_level"])
+    if v["reasoning_mode"] == "pro":
+        reasoning["mode"] = "pro"
+    if reasoning:
+        payload["reasoning"] = reasoning
+    if v["verbosity"] != "auto":
+        payload["text"] = {"verbosity": v["verbosity"]}
     return payload
 
 
@@ -143,4 +157,6 @@ def build_image_payload(v):
         payload["resolution"] = v["resolution"]
     if v["quality"] != "auto" and (v["API 类型"] != "APIMart" or v["模型"] == "gpt-image-2-official"):
         payload["quality"] = v["quality"]
+    if v["moderation"] != "auto" and (v["API 类型"] != "APIMart" or v["模型"] == "gpt-image-2-official"):
+        payload["moderation"] = v["moderation"]
     return payload
