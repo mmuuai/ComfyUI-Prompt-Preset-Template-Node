@@ -189,3 +189,37 @@ class SafeHttpClient:
             if attempt < 2:
                 time.sleep(2 ** attempt)
         raise RuntimeError(f"图片下载连续失败：{sanitize(str(last_error))}") from last_error
+
+    def get_media(self, url):
+        last_error = None
+        for attempt in range(3):
+            response = None
+            try:
+                current_url = url
+                for redirect_count in range(MAX_IMAGE_REDIRECTS + 1):
+                    response = self.request(
+                        "GET", current_url, stream=True, authenticated=False, allow_query=True,
+                        allow_redirect_response=True,
+                        headers={"Accept": "video/*,application/octet-stream", "User-Agent": "mmuuai-universal-node/0.7"},
+                    )
+                    if not 300 <= response.status_code < 400:
+                        break
+                    if redirect_count == MAX_IMAGE_REDIRECTS:
+                        raise RuntimeError("媒体下载重定向次数超过 3 次")
+                    location = response.headers.get("location")
+                    if not location:
+                        raise RuntimeError("媒体下载重定向缺少 Location")
+                    next_url = urljoin(current_url, location)
+                    validate_public_https_url(next_url, allow_query=True)
+                    response.close()
+                    response = None
+                    current_url = next_url
+                return b"".join(response.iter_content(1024 * 1024))
+            except (RuntimeError, requests.RequestException) as exc:
+                last_error = exc
+            finally:
+                if response is not None:
+                    response.close()
+            if attempt < 2:
+                time.sleep(2 ** attempt)
+        raise RuntimeError(f"媒体下载连续失败：{sanitize(str(last_error))}") from last_error

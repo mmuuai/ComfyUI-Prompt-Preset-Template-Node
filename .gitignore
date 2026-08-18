@@ -7,3 +7,5 @@ __pycache__/
 .coverage
 htmlcov/
 tests/manual_acceptance.py
+tests/manual_*_acceptance.py
+prompt_templates.local.json
